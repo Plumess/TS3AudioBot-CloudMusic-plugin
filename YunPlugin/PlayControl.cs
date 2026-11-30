@@ -182,7 +182,9 @@ public class PlayControl
         var musicList = GetNextPlayList();
         var musicInfo = GetCurrentPlayMusicInfo();
         var descBuilder = new StringBuilder();
-        descBuilder.AppendLine($"\n当前正在播放：{musicInfo.GetFullNameBBCode()}");
+        descBuilder.AppendLine(musicInfo == null || !playManager.IsPlaying
+            ? "\n当前没有正在播放的网易云歌曲"
+            : $"\n当前正在播放：{musicInfo.GetFullNameBBCode()}");
         var modeStr = mode switch
         {
             Mode.SeqPlay => "顺序播放",
