@@ -57,6 +57,8 @@ namespace YunPlugin.api.netease
                     "/song/detail",
                     new Dictionary<string, string> { { "ids", Id } }
                 );
+                if (musicDetail?.songs == null || musicDetail.songs.Length == 0 || musicDetail.songs[0]?.al == null)
+                    throw new CommandException("歌曲不存在或详情接口返回为空", CommandExceptionReason.CommandError);
                 Image = musicDetail.songs[0].al.picUrl;
                 Name = musicDetail.songs[0].name;
                 DetailUrl = $"https://music.163.com/#/song?id={Id}";
@@ -78,7 +80,7 @@ namespace YunPlugin.api.netease
             catch (Exception e)
             {
                 Log.Error(e, "NeteaseMusic InitMusicInfo error");
-                Name = "歌名获取失败!\n" + e.Message;
+                throw new CommandException("歌曲详情获取失败: " + e.Message, CommandExceptionReason.CommandError);
             }
         }
 
@@ -88,10 +90,14 @@ namespace YunPlugin.api.netease
                     "/song/url",
                     new Dictionary<string, string> { { "id", Id } }
                 );
+            if (musicURL?.data == null || musicURL.data.Length == 0 || musicURL.data[0] == null)
+                throw new CommandException("歌曲音频接口返回为空", CommandExceptionReason.CommandError);
             if (musicURL.data[0].freeTrialInfo != null)
             {
                 return "error:VIP歌曲";
             }
+            if (string.IsNullOrWhiteSpace(musicURL.data[0].url))
+                throw new CommandException("歌曲没有可播放的音频地址", CommandExceptionReason.CommandError);
             return musicURL.data[0].url;
         }
     }

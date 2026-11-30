@@ -8,6 +8,7 @@ using TS3AudioBot.ResourceFactories;
 
 public class PlayControl
 {
+    private const int MaxConsecutiveFailures = 10;
     private PlayManager playManager;
     private InvokerData invoker;
     private Ts3Client ts3Client;
@@ -81,37 +82,76 @@ public class PlayControl
             songList.Add(musicInfo);
     }
 
-    public async Task PlayNextMusic()
+    public Task PlayNextMusic() => PlayNextMusic(0);
+
+    private async Task PlayNextMusic(int failed, string requestedTrack = null)
     {
-        if (songList.Count == 0)
+        for (; failed < MaxConsecutiveFailures && songList.Count > 0; failed++)
         {
-            return;
+            if (await TryPlayMusic(GetNextMusic()))
+            {
+                if (requestedTrack != null)
+                    await ReportPlaybackFailure($"播放音乐失败 [{requestedTrack}]，已切换到下一首");
+                return;
+            }
         }
-        var musicInfo = GetNextMusic();
-        await PlayMusic(musicInfo);
+        if (songList.Count > 0)
+            await ReportPlaybackFailure($"连续 {MaxConsecutiveFailures} 首播放失败，已停止自动跳过");
+        else if (requestedTrack != null && failed == 1)
+            await ReportPlaybackFailure($"播放音乐失败 [{requestedTrack}]");
+        else if (failed > 0)
+            await ReportPlaybackFailure($"有 {failed} 首歌曲无法播放，待播列表已空");
     }
 
     public async Task PlayMusic(MusicInfo musicInfo)
     {
+        if (!await TryPlayMusic(musicInfo))
+            await PlayNextMusic(1, TrackLabel(musicInfo));
+    }
+
+    private async Task ReportPlaybackFailure(string message)
+    {
+        Log.Warn(message);
+        try
+        {
+            await ts3Client.SendChannelMessage(message);
+        }
+        catch (Exception e)
+        {
+            Log.Warn(e, "Send playback failure summary error");
+        }
+    }
+
+    private static string TrackLabel(MusicInfo musicInfo) =>
+        string.IsNullOrWhiteSpace(musicInfo.Name) ? musicInfo.Id : musicInfo.Name;
+
+    private async Task<bool> TryPlayMusic(MusicInfo musicInfo)
+    {
         try
         {
             var invoker = Getinvoker();
-
-            currentPlayMusicInfo = musicInfo;
-
             await musicInfo.InitMusicInfo();
             string musicUrl = await musicInfo.GetMusicUrl();
             Log.Info($"Music name: {musicInfo.Name}, picUrl: {musicInfo.Image}, url: {musicUrl}");
 
+            if (string.IsNullOrWhiteSpace(musicUrl))
+                throw new InvalidOperationException("歌曲没有可播放的音频地址");
             if (musicUrl.StartsWith("error"))
-            {
-                await ts3Client.SendChannelMessage($"音乐链接获取失败 [{musicInfo.Name}] {musicUrl}");
-                await PlayNextMusic();
-                return;
-            }
+                throw new InvalidOperationException(musicUrl);
 
             await playManager.Play(invoker, new MediaPlayResource(musicUrl, musicInfo.GetMusicInfo(), await musicInfo.GetImage(), false));
+        }
+        catch (Exception e)
+        {
+            Log.Error(e, $"PlayMusic error [{TrackLabel(musicInfo)}]");
+            // Loop modes may have already put this track back into the queue.
+            songList.Remove(musicInfo);
+            return false;
+        }
 
+        currentPlayMusicInfo = musicInfo;
+        try
+        {
             await ts3Client.SendChannelMessage($"► 正在播放：{musicInfo.GetFullNameBBCode()}");
 
             string desc;
@@ -134,10 +174,9 @@ public class PlayControl
         }
         catch (Exception e)
         {
-            Log.Error(e, "PlayMusic error");
-            await ts3Client.SendChannelMessage($"播放音乐失败 [{musicInfo.Name}]");
-            await PlayNextMusic();
+            Log.Error(e, "Update playback status error");
         }
+        return true;
     }
 
     public List<MusicInfo> GetNextPlayList(int limit = 3)
@@ -205,8 +244,16 @@ public class PlayControl
         for (var i = 0; i < musicList.Count; i++)
         {
             var music = musicList[i];
-            await music.InitMusicInfo();
-            descBuilder.AppendLine($"{i + 1}: {music.GetFullNameBBCode()}");
+            try
+            {
+                await music.InitMusicInfo();
+                descBuilder.AppendLine($"{i + 1}: {music.GetFullNameBBCode()}");
+            }
+            catch (Exception e)
+            {
+                Log.Error(e, "Read queued track details error");
+                descBuilder.AppendLine($"{i + 1}: {TrackLabel(music)}（无法获取歌曲详情）");
+            }
         }
 
         return descBuilder.ToString();

@@ -51,10 +51,9 @@ namespace YunPlugin.api.qq
                     "/song/url",
                     new Dictionary<string, string> { { "id", Id } }
                 );
-            if (musicURL == null || musicURL.result != 100 || musicURL.data == null)
+            if (musicURL == null || musicURL.result != 100 || string.IsNullOrWhiteSpace(musicURL.data))
             {
-                Log.Error($"获取音乐链接失败 [{musicURL.result}] {musicURL.errMsg}");
-                throw new Exception($"获取音乐链接失败 [{musicURL.result}] {musicURL.errMsg}");
+                throw new CommandException($"获取音乐链接失败 [{musicURL?.result}] {musicURL?.errMsg}", CommandExceptionReason.CommandError);
             }
             return musicURL.data;
         }
@@ -71,10 +70,9 @@ namespace YunPlugin.api.qq
                         "/song",
                         new Dictionary<string, string> { { "songmid", Id } }
                     );
-                if (musicInfo == null || musicInfo.result != 100 || musicInfo.data == null)
+                if (musicInfo == null || musicInfo.result != 100 || musicInfo.data?.track_info == null)
                 {
-                    Name = $"歌名获取失败! [{musicInfo.result}] {musicInfo.errMsg}";
-                    return;
+                    throw new CommandException($"歌曲详情获取失败 [{musicInfo?.result}] {musicInfo?.errMsg}", CommandExceptionReason.CommandError);
                 }
                 Name = musicInfo.data.track_info.name;
                 Image = $"https://y.gtimg.cn/music/photo_new/T002R300x300M000{musicInfo.data.track_info.album.mid}.jpg";
@@ -97,7 +95,7 @@ namespace YunPlugin.api.qq
             catch (Exception e)
             {
                 Log.Error(e, "QQMusic InitMusicInfo error");
-                Name = "歌名获取失败!\n" + e.Message;
+                throw new CommandException("歌曲详情获取失败: " + e.Message, CommandExceptionReason.CommandError);
             }
         }
     }
