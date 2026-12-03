@@ -11,7 +11,9 @@ using System.Threading.Tasks;
 using TS3AudioBot;
 using TS3AudioBot.Audio;
 using TS3AudioBot.CommandSystem;
+using TS3AudioBot.Dependency;
 using TS3AudioBot.Plugins;
+using TS3AudioBot.Rights;
 using TSLib;
 using TSLib.Full;
 using TSLib.Full.Book;
@@ -41,6 +43,8 @@ namespace YunPlugin
         private PlayManager playManager;
         private Ts3Client ts3Client;
         private Connection serverView;
+        private readonly RightsManager rights;
+        private readonly BotInjector injector;
         private PlayControl playControl;
         private SemaphoreSlim slimlock = new SemaphoreSlim(1, 1);
 
@@ -53,12 +57,14 @@ namespace YunPlugin
 
         private Dictionary<MusicApiType, IMusicApiInterface> musicApiInterfaces;
 
-        public YunPlugin(PlayManager playManager, Ts3Client ts3Client, Connection serverView)
+        public YunPlugin(PlayManager playManager, Ts3Client ts3Client, Connection serverView, RightsManager rights, BotInjector injector)
         {
             Instance = this;
             this.playManager = playManager;
             this.ts3Client = ts3Client;
             this.serverView = serverView;
+            this.rights = rights;
+            this.injector = injector;
         }
 
         public async void Initialize()
@@ -533,6 +539,45 @@ namespace YunPlugin
                 return "播放列表为空";
             }
             return await playControl.GetPlayListString();
+        }
+
+        [Command("yun panelqueue")]
+        public Task<string> PanelQueue(ClientCall invoker, int offset)
+        {
+            if (offset < 0)
+                throw new ArgumentOutOfRangeException(nameof(offset));
+            RequirePanelChannel(invoker);
+            return playControl.GetPanelQueue(offset);
+        }
+
+        [Command("yun paneledit")]
+        public async Task<string> PanelEdit(ClientCall invoker, CallerInfo caller, string action, string revision, string entry)
+        {
+            if (!caller.SkipRightsChecks)
+                throw new CommandException("请在 MusicPanel 中编辑待播", CommandExceptionReason.CommandError);
+            RequirePanelChannel(invoker);
+            if ((action != "next" && action != "remove") || !Guid.TryParseExact(revision, "N", out var expected)
+                || !Guid.TryParseExact(entry, "N", out var id))
+                throw new ArgumentException("Invalid panel queue edit");
+
+            // Check the actual user's rights independently of the trusted dispatcher.
+            var policy = new ExecutionInformation(injector);
+            policy.AddModule(invoker);
+            policy.AddModule<InvokerData>(invoker);
+            policy.AddModule(new CallerInfo(false));
+            var required = new[] { "cmd.ts6panel.join", "cmd.ts6panel.control" };
+            var allowed = await rights.GetRightsSubset(policy, required);
+            if (!required.All(allowed.Contains))
+                throw new CommandException("当前授权只能查看待播", CommandExceptionReason.CommandError);
+            RequirePanelChannel(invoker);
+            return playControl.EditPanelQueue(expected, id, action == "next") ? "ok" : "queue_changed";
+        }
+
+        private void RequirePanelChannel(ClientCall invoker)
+        {
+            if (!TS3FullClient.Book.Clients.TryGetValue(TS3FullClient.ClientId, out var own)
+                || invoker?.ChannelId != own.Channel)
+                throw new CommandException("请先进入机器人所在频道", CommandExceptionReason.CommandError);
         }
 
         [Command("yun status")]

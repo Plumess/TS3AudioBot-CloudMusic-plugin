@@ -1,10 +1,12 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using TS3AudioBot;
 using TS3AudioBot.Audio;
 using TS3AudioBot.ResourceFactories;
+using Newtonsoft.Json;
 
 public class PlayControl
 {
@@ -18,6 +20,7 @@ public class PlayControl
     private int currentPlay = 0;
     private MusicInfo currentPlayMusicInfo;
     private PlayListMeta playListMeta;
+    private Guid queueRevision = Guid.NewGuid();
 
     public PlayControl(PlayManager playManager, Ts3Client ts3Client, NLog.Logger log)
     {
@@ -48,6 +51,8 @@ public class PlayControl
 
     public void SetMode(Mode mode)
     {
+        if (this.mode != mode)
+            queueRevision = Guid.NewGuid();
         this.mode = mode;
     }
 
@@ -66,6 +71,7 @@ public class PlayControl
         {
             Utils.ShuffleArrayList(songList);
         }
+        queueRevision = Guid.NewGuid();
     }
 
     public List<MusicInfo> GetPlayList()
@@ -80,6 +86,7 @@ public class PlayControl
             songList.Insert(0, musicInfo);
         else
             songList.Add(musicInfo);
+        queueRevision = Guid.NewGuid();
     }
 
     public Task PlayNextMusic() => PlayNextMusic(0);
@@ -145,7 +152,8 @@ public class PlayControl
         {
             Log.Error(e, $"PlayMusic error [{TrackLabel(musicInfo)}]");
             // Loop modes may have already put this track back into the queue.
-            songList.Remove(musicInfo);
+            if (songList.Remove(musicInfo))
+                queueRevision = Guid.NewGuid();
             return false;
         }
 
@@ -192,6 +200,7 @@ public class PlayControl
 
     private MusicInfo GetNextMusic()
     {
+        queueRevision = Guid.NewGuid();
         MusicInfo result = songList[0];
         songList.RemoveAt(0);
         if (mode == Mode.SeqLoopPlay || mode == Mode.RandomLoopPlay) // 循环的重新加入列表
@@ -259,8 +268,53 @@ public class PlayControl
         return descBuilder.ToString();
     }
 
+    public async Task<string> GetPanelQueue(int offset)
+    {
+        const int PageSize = 6;
+        var revision = queueRevision.ToString("N");
+        var total = songList.Count;
+        var playbackMode = (int)mode;
+        var items = songList.Skip(offset).Take(PageSize).ToArray();
+        var titles = await Task.WhenAll(items.Select(async music =>
+        {
+            if (string.IsNullOrWhiteSpace(music.Name) && music.PanelDetailsRetryAt <= DateTime.UtcNow)
+            {
+                try
+                {
+                    await music.InitMusicInfo();
+                }
+                catch (Exception e)
+                {
+                    music.PanelDetailsRetryAt = DateTime.UtcNow.AddSeconds(15);
+                    Log.Debug(e, "Read panel queue track details error");
+                }
+            }
+            return string.IsNullOrWhiteSpace(music.Name) ? TrackLabel(music) + "（无法获取歌曲详情）" : music.GetFullName();
+        }));
+        var ids = items.Select(music => music.QueueEntryId.ToString("N")).ToArray();
+        return JsonConvert.SerializeObject(new { revision, total, mode = playbackMode, offset, titles, ids });
+    }
+
+    public bool EditPanelQueue(Guid expectedRevision, Guid entryId, bool moveNext)
+    {
+        if (expectedRevision != queueRevision)
+            return false;
+        int index = songList.FindIndex(music => music.QueueEntryId == entryId);
+        if (index < 0)
+            return false;
+        if (moveNext && index == 0)
+            return true;
+        var music = songList[index];
+        songList.RemoveAt(index);
+        if (moveNext)
+            songList.Insert(0, music);
+        queueRevision = Guid.NewGuid();
+        return true;
+    }
+
     public void Clear()
     {
-        songList.Clear(); ;
+        songList.Clear();
+        queueRevision = Guid.NewGuid();
     }
 }

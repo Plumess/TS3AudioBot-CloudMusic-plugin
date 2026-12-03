@@ -41,6 +41,8 @@ public abstract class MusicInfo
     public string Image = "";
     public string DetailUrl = "";
     public bool InPlayList;
+    internal readonly System.Guid QueueEntryId = System.Guid.NewGuid();
+    internal System.DateTime PanelDetailsRetryAt;
     public Dictionary<string, string?> Author = new Dictionary<string, string?>();
 
     public MusicInfo(string id, bool inPlayList = true)
